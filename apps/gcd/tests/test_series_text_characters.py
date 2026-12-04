@@ -3,9 +3,12 @@
 
 import pytest
 from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from apps.gcd.models import Issue, Publisher, Series, Story, StoryType
+from apps.gcd.models import Issue, Publisher, Series, Story, StoryType, \
+                            StoryTextCharacters
 from apps.gcd.models.story import STORY_TYPES
 from apps.stddata.models import Country, Language
 
@@ -158,6 +161,39 @@ def test_cached_until_the_series_changes(client, series):
     series.save()
 
     assert _rows(_page(client, series)) == [('New Name', 1, 1, '1')]
+
+
+def _queries(client, series):
+    """The number of queries of the list page on an empty cache."""
+    cache.clear()
+    with CaptureQueriesContext(connection) as queries:
+        _page(client, series)
+    return len(queries)
+
+
+def test_queries_do_not_grow_with_the_sequences(client, series):
+    """
+    With the names stored, the list runs as many queries for four
+    sequences as for one; sequences without stored names add one query.
+    """
+    first, second = _issues(series)
+    story = _sequence(first, 'Some Hero')
+    StoryTextCharacters.objects.create(story=story, names=['Some Hero'])
+    one = _queries(client, series)
+    for issue in (first, second, second):
+        story = _sequence(issue, 'Other Name; Some Hero')
+        StoryTextCharacters.objects.create(story=story,
+                                           names=['Other Name', 'Some Hero'])
+
+    assert _queries(client, series) == one
+
+    _sequence(second, 'Text Name')
+    _sequence(second, 'Text Name')
+
+    assert _queries(client, series) == one + 1
+    assert _rows(_page(client, series)) == [('Some Hero', 2, 4, '1'),
+                                            ('Other Name', 2, 3, '1'),
+                                            ('Text Name', 1, 2, '2')]
 
 
 def test_no_raw_database_export(client, series):

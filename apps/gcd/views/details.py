@@ -114,8 +114,7 @@ from apps.gcd.models.cover import CoverIssuePublisherTable, \
 from apps.gcd.forms import get_generic_select_form
 from apps.gcd.templatetags.display import sum_page_counts
 from apps.oi import states
-from apps.oi.characters_text import parse as parse_characters, \
-                                    _key as characters_key
+from apps.oi.characters_text import item_names, _key as characters_key
 from apps.oi.models import IssueRevision, SeriesRevision, PublisherRevision, \
                            BrandGroupRevision, BrandRevision, CoverRevision, \
                            IndiciaPublisherRevision, ImageRevision, \
@@ -2647,8 +2646,9 @@ def _text_character_rows(sequences):
     The names in the characters texts of sequences, one row per name.
 
     sequences gives (sequence id, issue id, issue number, variant name,
-    publication date, text) in the order of the series; a row keeps the
-    first issue with its name. A row is a name that starts an item
+    publication date, names) in the order of the series, with the names
+    of item_names in apps/oi/characters_text.py; a row keeps the first
+    issue with its name. A row is a name that starts an item
     of a text: the reader cannot tell the other names of a character from
     the members of a group in square brackets, so these are not rows.
     Names that differ only in case or white space are one row, shown in
@@ -2661,16 +2661,16 @@ def _text_character_rows(sequences):
     names = {}
     unread_items = 0
     unread_sequences = set()
-    for position, (story_id, issue_id, number, variant, published, text) \
-            in enumerate(sequences):
+    for position, (story_id, issue_id, number, variant, published,
+                   sequence_names) in enumerate(sequences):
         if variant:
             number = '%s [%s]' % (number, variant)
-        for unit in parse_characters(text).units:
-            if unit.node is None:
+        for name in sequence_names:
+            if name is None:
                 unread_items += 1
                 unread_sequences.add(story_id)
                 continue
-            key = characters_key(unit.node.name)
+            key = characters_key(name)
             if key not in names:
                 names[key] = {'key': key, 'spellings': Counter(),
                               'issues': set(), 'sequences': set(),
@@ -2679,7 +2679,7 @@ def _text_character_rows(sequences):
                               'first_date': published,
                               'first_sort': position}
             entry = names[key]
-            entry['spellings'][unit.node.name] += 1
+            entry['spellings'][name] += 1
             entry['issues'].add(issue_id)
             entry['sequences'].add(story_id)
     rows = []
@@ -2698,9 +2698,12 @@ def series_text_characters(request, series_id):
     The names in the characters text of the sequences of a series, of the
     sequence types of the Character List.
 
-    Reading all texts of a large series takes seconds, so the result is
-    cached under the series and its modified time, which the approval of
-    an issue changeset updates.
+    Reading the texts of a large series takes seconds, so the names of a
+    text are stored when a change of its sequence is approved
+    (StoryTextCharacters) and the page reads those; only the texts of
+    sequences without stored names are read here. The result is cached
+    under the series and its modified time, which the approval of an
+    issue changeset updates.
     """
     series = get_gcd_object(Series, series_id)
     if request.GET.get('_export') in ('db_csv', 'db_json'):
@@ -2709,13 +2712,22 @@ def series_text_characters(request, series_id):
       series.id, series.modified.strftime('%Y%m%d%H%M%S%f'))
     found = cache.get(cache_key)
     if found is None:
-        sequences = series.text_character_stories()\
-                          .order_by('issue__sort_code', 'sequence_number',
-                                    'id')\
-                          .values_list('id', 'issue_id', 'issue__number',
-                                       'issue__variant_name',
-                                       'issue__publication_date',
-                                       'characters')
+        stories = series.text_character_stories()
+        sequences = list(stories.order_by('issue__sort_code',
+                                          'sequence_number', 'id')
+                                .values_list('id', 'issue_id',
+                                             'issue__number',
+                                             'issue__variant_name',
+                                             'issue__publication_date',
+                                             'text_characters__names'))
+        unstored = [sequence[0] for sequence in sequences
+                    if sequence[5] is None]
+        if unstored:
+            texts = dict(Story.objects.filter(id__in=unstored)
+                                      .values_list('id', 'characters'))
+            sequences = [sequence if sequence[5] is not None else
+                         sequence[:5] + (item_names(texts[sequence[0]]),)
+                         for sequence in sequences]
         found = _text_character_rows(sequences)
         cache.set(cache_key, found, 24 * 60 * 60)
     rows, unread_items, unread_sequences = found

@@ -1300,6 +1300,25 @@ class BiblioEntry(Story):
     abstract = models.TextField()
     doi = models.TextField()
 
+
+class StoryTextCharacters(models.Model):
+    """
+    The names that start the items of the characters text of a sequence,
+    stored when a change of the sequence is approved, so that the list of
+    the names of a series reads them instead of all its texts.
+
+    names has one entry per item: its name, or None for an item that the
+    reader of apps/oi/characters_text.py cannot read.
+    """
+    class Meta:
+        app_label = 'gcd'
+        db_table = 'gcd_story_text_characters'
+
+    story = models.OneToOneField(Story, on_delete=models.CASCADE,
+                                 primary_key=True,
+                                 related_name='text_characters')
+    names = models.JSONField()
+
 ##############################################################################
 # Tables with Sorting
 ##############################################################################

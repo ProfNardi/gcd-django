@@ -639,6 +639,15 @@ def parse(text):
     return _Reader(text).run()
 
 
+def item_names(text):
+    """
+    The name that starts each item of the text, in text order; None for
+    an item that cannot be read.
+    """
+    return [None if unit.node is None else unit.node.name
+            for unit in parse(text).units]
+
+
 def _reading_text(reading):
     """How a reading is written inside parentheses."""
     return reading[1]

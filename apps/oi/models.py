@@ -57,8 +57,10 @@ from apps.gcd.models.reprint import validate_reprint_issue_ids
 from apps.gcd.models.story import show_feature, show_feature_as_text, \
                                   show_characters, show_title, \
                                   _build_character_identity_cache, \
-                                  CharacterThroughOrder
+                                  CharacterThroughOrder, \
+                                  StoryTextCharacters
 from apps.gcd.models.image import CropToFace
+from apps.oi.characters_text import item_names
 from apps.indexer.views import ErrorWithMessage
 
 from functools import reduce
@@ -6112,6 +6114,18 @@ class StoryRevision(Revision):
             for revision in getattr(self, related_name).all():
                 if revision.added:
                     revision.delete()
+
+    def _post_save_object(self, changes):
+        """
+        Stores the names of the characters text of the sequence, which the
+        list of the names of a series reads instead of the text.
+        """
+        if self.deleted or not self.source.characters:
+            StoryTextCharacters.objects.filter(story=self.source).delete()
+        else:
+            StoryTextCharacters.objects.update_or_create(
+              story=self.source,
+              defaults={'names': item_names(self.source.characters)})
 
     @classmethod
     def copied_revision(cls, story, changeset, issue_revision,
