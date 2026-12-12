@@ -13,7 +13,7 @@ from django.template.loader import render_to_string
 
 from apps.gcd.models import StoryType, CreditType
 from apps.oi import states
-from apps.oi.models import CTYPES, StoryRevision
+from apps.oi.models import CTYPES, IssueRevision, StoryRevision
 from apps.oi.sequence_workbench import (
     migrate_all_credits, save_sequences, sequence_snapshot, sequence_version,
     workbench_context,
@@ -712,3 +712,72 @@ def test_unedited_legacy_row_does_not_block_other_rows(workbench):
     assert response.status_code == 200, response.content
     story.refresh_from_db()
     assert story.title == 'Still saved'
+
+
+DUPLICATE = '>Duplicate Sequence</button>'
+
+
+def issue_counts(queries, changeset):
+    """The queries that count the issue revisions of the change."""
+    pattern = re.compile(
+        r'SELECT COUNT\(\*\).* FROM `%s` WHERE `%s`.`changeset_id` = %d$'
+        % ((IssueRevision._meta.db_table,) * 2 + (changeset.pk,)))
+    return [query['sql'] for query in queries.captured_queries
+            if pattern.match(query['sql'])]
+
+
+def edit_page(client, changeset):
+    """The edit page of the change and the queries that built it."""
+    from django.urls import reverse
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(reverse('edit', kwargs={'id': changeset.pk}))
+    assert response.status_code == 200
+    return response.content.decode(), queries
+
+
+def test_edit_page_counts_the_issues_once_for_all_rows(workbench, client):
+    """
+    The Actions menu of each row offers Duplicate Sequence only in a change
+    of one issue. The page counts the issues of the change a fixed number
+    of times, the same with 2 and with 6 sequences, not once per row.
+    """
+    changeset, issue, story, user = workbench
+    client.force_login(user)
+    add_rows(story, changeset, issue, 1)
+    html, queries = edit_page(client, changeset)
+    assert html.count(DUPLICATE) == 2
+    two_rows = issue_counts(queries, changeset)
+    add_rows(story, changeset, issue, 4)
+    html, queries = edit_page(client, changeset)
+    assert html.count(DUPLICATE) == 6
+    assert issue_counts(queries, changeset) == two_rows
+
+
+def test_inline_migration_counts_the_issues_once_for_all_rows(workbench):
+    """
+    Migrating all credits from the table returns every row again, with
+    its Actions menu; the issues of the change are counted a fixed number
+    of times, the same with 2 and with 6 sequences.
+    """
+    changeset, issue, story, user = workbench
+
+    def migrate_rows():
+        request = json_post('/migrate/',
+                            {'version': sequence_version(changeset)})
+        request.user = user
+        with patch.object(StoryRevision, 'migrate_credits', autospec=True), \
+                patch.object(StoryRevision, 'migrate_feature',
+                             autospec=True), \
+                CaptureQueriesContext(connection) as queries:
+            response = migrate_all_credits(request, changeset.pk)
+        assert response.status_code == 200, response.content
+        rows = json.loads(response.content)['rows']
+        return rows, issue_counts(queries, changeset)
+
+    add_rows(story, changeset, issue, 1)
+    rows, two_rows = migrate_rows()
+    assert [DUPLICATE in row['html'] for row in rows] == [True] * 2
+    add_rows(story, changeset, issue, 4)
+    rows, six_rows = migrate_rows()
+    assert [DUPLICATE in row['html'] for row in rows] == [True] * 6
+    assert six_rows == two_rows
