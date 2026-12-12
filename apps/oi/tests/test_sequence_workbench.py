@@ -1,10 +1,14 @@
 import json
 import re
+import shutil
+import subprocess
+from pathlib import Path
 from unittest.mock import patch
 from copy import deepcopy
 from decimal import Decimal
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test import RequestFactory
@@ -712,3 +716,62 @@ def test_unedited_legacy_row_does_not_block_other_rows(workbench):
     assert response.status_code == 200, response.content
     story.refresh_from_db()
     assert story.title == 'Still saved'
+
+
+SEQUENCE_WORKBENCH_JS = Path(settings.STATICFILES_DIRS[0], 'js',
+                             'sequence_workbench.js')
+NODE = shutil.which('node')
+# loads the script, with no page for its main block, and prints the Range
+# column that pageRanges gives for the arguments read from stdin
+RUN_RANGES = (
+    "const fs = require('fs');"
+    "globalThis.document = {getElementById: () => null};"
+    "require('vm').runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));"
+    "const args = JSON.parse(fs.readFileSync(0, 'utf8'));"
+    "console.log(JSON.stringify(pageRanges(...args)));")
+
+
+def page_ranges(pages, wrap, last):
+    """Run pageRanges of sequence_workbench.js in Node; return its result.
+
+    pages: the page counts of the sequences of an issue in their order
+    (None where unknown); wrap: the first is a wraparound or gatefold
+    cover; last: the last page of the issue, shown in that cover's range.
+    """
+    result = subprocess.run(
+        [NODE, '-e', RUN_RANGES, str(SEQUENCE_WORKBENCH_JS)],
+        input=json.dumps([pages, wrap, last]), capture_output=True,
+        text=True)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+def test_range_counts_fractional_sequences_on_shared_pages():
+    """The ranges follow the total of the page counts (wiki Page_Count).
+
+    Dylan Dog #97: three sequences of 0.33, 0.34 and 0.33 pages share
+    page 2, so the last sequence ends on page 100, the page count of the
+    issue; one page shows as "2", a span as "5-98" with an en dash.
+    """
+    pages = [1, 0.33, 0.34, 0.33, 1, 1, 94, 1, 1]
+    assert sum(Decimal(str(count)) for count in pages) == 100
+
+    assert page_ranges(pages, False, 100) == [
+        '1', '2', '2', '2', '3', '4', '5\u201398', '99', '100']
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+@pytest.mark.parametrize('cover, last, shown', [
+    (2, 24, '[1, 24] \u00b7 wraparound'),
+    (2, 'last', '[1, last] \u00b7 wraparound'),
+    (3, 24, '[1, 24] \u00b7 gatefold'),
+])
+def test_range_after_a_wraparound_cover(cover, last, shown):
+    """A wraparound or gatefold cover keeps its range and takes page 1.
+
+    The sequences after it start on page 2 and follow the total of their
+    page counts.
+    """
+    assert page_ranges([cover, 1, 0.5, 0.5, 20], True, last) == [
+        shown, '2', '3', '3', '4\u201323']
