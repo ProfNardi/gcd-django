@@ -775,3 +775,98 @@ def test_range_after_a_wraparound_cover(cover, last, shown):
     """
     assert page_ranges([cover, 1, 0.5, 0.5, 20], True, last) == [
         shown, '2', '3', '3', '4\u201323']
+
+
+# runs the top-level function of sequence_workbench.js named in argv on the
+# JSON array of arguments read from stdin, and prints its result as JSON
+RUN_FUNCTION = (
+    "const fs = require('fs');"
+    "globalThis.document = {getElementById: () => null};"
+    "require('vm').runInThisContext(fs.readFileSync(process.argv[1], 'utf8'));"
+    "const args = JSON.parse(fs.readFileSync(0, 'utf8'));"
+    "console.log(JSON.stringify(globalThis[process.argv[2]](...args)));")
+
+
+def run_function(name, *args):
+    """Run the top-level function name of sequence_workbench.js in Node.
+
+    args go to it as JSON (None as null); returns its result read back
+    from JSON. Used by the guard tests of the Range column below.
+    """
+    result = subprocess.run(
+        [NODE, '-e', RUN_FUNCTION, str(SEQUENCE_WORKBENCH_JS), name],
+        input=json.dumps(list(args)), capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+def test_range_of_unknown_page_counts():
+    """The first unknown page count shows '? pages', the rows after it none.
+
+    The sequences after a missing count cannot be placed on a page, so
+    their Range cell shows a dash, as calculate() did before the Range
+    logic moved into pageRanges.
+    """
+    assert run_function('pageRanges', [1, None, 2, 1], False, 4) == [
+        '1', '? pages', '\u2014', '\u2014']
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+def test_range_rounds_page_counts_to_thousandths():
+    """Page counts are rounded to thousandths, as the page totals are.
+
+    1.001 pages is 1001 thousandths: the sequence ends on page 2 and the
+    next one of 0.999 pages starts and ends there.
+    """
+    assert run_function('pageRanges', [1.001, 0.999], False, 2) == [
+        '1\u20132', '2']
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+def test_range_of_a_count_under_a_thousandth():
+    """A count that rounds to 0 thousandths still shows the page it is on.
+
+    The range never ends before it starts: 0.0004 pages after one page
+    shows "2", and so does the page that follows it.
+    """
+    assert run_function('pageRanges', [1, 0.0004, 1], False, 2) == [
+        '1', '2', '2']
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+@pytest.mark.parametrize('pages, count', [
+    ('', None), ('0', None), ('-1', None), ('abc', None), (None, None),
+    ('0.33', 0.33), (2, 2),
+])
+def test_page_count_of_a_row(pages, count):
+    """A page count that is missing or not a positive number is unknown.
+
+    pageCount gives null for it, so the Range column and the totals show
+    it as unknown; a positive number is kept as it is.
+    """
+    assert run_function('pageCount', {'pages': pages}) == count
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+@pytest.mark.parametrize('rows, cover, declared, shown', [
+    ([{'pages': 1}, {'pages': 1, 'deleted': True}, {'pages': 1}], None, 3,
+     ['1', '2']),
+    ([{'pages': 2}, {'pages': 1}], 0, None,
+     ['[1, last] \u00b7 wraparound', '2']),
+    ([{'pages': 2}, {'pages': 1}], 0, 23.5,
+     ['[1, 24] \u00b7 wraparound', '2']),
+    ([{'pages': 1}, {'pages': 1}], 0, 2, ['1', '2']),
+    ([{'pages': 2}, {'pages': 1}], None, 3, ['1\u20132', '3']),
+])
+def test_sequence_ranges_of_an_issue(rows, cover, declared, shown):
+    """The Range column of an issue as calculate() shows it.
+
+    Rows marked to delete take no page and get no range; a cover of two
+    pages shows the wraparound range up to the issue page count, rounded
+    up, or "last" when it is not declared; a cover of one page and a
+    first sequence of two pages that is not a cover are ranged like the
+    other rows. cover is the index of the cover row in rows, or None.
+    """
+    cover_row = None if cover is None else rows[cover]
+    assert run_function('sequenceRanges', rows, cover_row, declared) == shown
