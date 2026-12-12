@@ -7353,7 +7353,7 @@ class StoryRevision(Revision):
                 # therefore corresponding IMP here.
                 if field_name == name and getattr(self, field_name) == '?':
                     previous = self.previous()
-                    if self.story_credit_revisions.exists() == 0 and \
+                    if not self.story_credit_revisions.exists() and \
                        not (previous and
                             getattr(previous, field_name) not in ('', '?')):
                         return 0
