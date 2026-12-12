@@ -1,5 +1,55 @@
 /* Inline sequence edits are kept in this browser (localStorage) and sent to
    the server only by Save, Ctrl+S, an action of the page or hiding the tab. */
+
+// The rows in the order given, numbered again from 0.
+function numbered(rows) {
+  return rows.map((row, index) => Object.assign(row, {sequence: index}));
+}
+
+/* The rows of an issue after the number typed in the field of one row.
+   A whole number N puts the row at number N; a decimal or a negative
+   puts it among the other rows by their numbers, as on the classic
+   reorder page (1.5 between 1 and 2, -1 first); a comma counts as the
+   point; text that is not a number leaves the order. The rows come in
+   their order, each with its sequence number, and go back numbered from
+   0. */
+function placeSequence(rows, row, typed) {
+  const text = String(typed).trim().replace(',', '.');
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(text)) return numbered(rows);
+  const number = Number(text);
+  const others = rows.filter(other => other !== row);
+  const after = others.findIndex(other => other.sequence > number);
+  const at = Number.isInteger(number)
+    ? Math.min(Math.max(number, 0), others.length)
+    : after < 0 ? others.length : after;
+  others.splice(at, 0, row);
+  return numbered(others);
+}
+
+// The rows after the up (step -1) or down (step 1) button of one row:
+// it moves by one place, the first row not up nor the last down.
+function stepSequence(rows, row, step) {
+  return placeSequence(rows, row, String(rows.indexOf(row) + step));
+}
+
+/* Whether the up (step -1) or down (step 1) button of a row works, used
+   by calculate() to turn the buttons off. index is the place of the row
+   among the count rows not marked to delete; with cover the first of
+   them is the cover, which stays first, so the row after it cannot go
+   up. */
+function canStep(index, count, step, cover) {
+  return step < 0 ? index > (cover ? 1 : 0) : index < count - 1;
+}
+
+/* All rows of an issue after the rows not marked to delete took their
+   new order, used by the number field and the up and down buttons.
+   rows: all rows in their order; placed: the rows not marked to delete
+   in the new order. A row marked to delete keeps its index. */
+function withDeletedInPlace(rows, placed) {
+  let next = 0;
+  return rows.map(row => (row.deleted ? row : placed[next++]));
+}
+
 (() => {
   'use strict';
   const root = document.getElementById('sequence-workbench');
@@ -51,7 +101,14 @@
       if (row.deleted) { element.querySelector('[data-range]').textContent = 'Mark to delete'; continue; }
       if (row !== cover && Number(row.type) === coverType && reprintType) row.type = reprintType;
       row.sequence = row === cover ? 0 : sequence++;
-      element.querySelector('[data-sequence]').textContent = row.sequence;
+      element.querySelector('[data-sequence]').value = row.sequence;
+      // Up on the first row (or the one after the cover) and down on the
+      // last one are off; row.sequence is the place among active rows.
+      element.querySelectorAll('[data-step]').forEach(button => {
+        button.disabled = !canStep(row.sequence, active.length,
+          Number(button.dataset.step), !!cover);
+        button.classList.toggle('opacity-50', button.disabled);
+      });
       const noFeature = state.noFeatureTypes.includes(Number(row.type));
       element.querySelectorAll('[data-field="type"] option').forEach(option => {
         option.disabled = row.allowed_types ? !row.allowed_types.includes(Number(option.value)) : false;
@@ -432,11 +489,47 @@
     if (row === destination || row.deleted || destination.deleted) return;
     issue.rows = issue.rows.filter(r => r !== row);
     issue.rows.splice(issue.rows.indexOf(destination) + (after ? 1 : 0), 0, row);
-    if (reprintType && Number(row.type) === coverType && issue.rows.find(r => !r.deleted) !== row) {
+    arrange(issue, row);
+  }
+  // After a row of the issue moved: a cover that is no longer first
+  // becomes a cover reprint; numbers, ranges and the draft follow.
+  // before: the rows before the move, when it may leave them as they
+  // were (the cover stays first); then no unsaved edit is made.
+  function arrange(issue, row, before) {
+    if (reprintType && Number(row.type) === coverType
+        && issue.rows.find(r => !r.deleted) !== row) {
       row.type = reprintType;
     }
-    calculate(issue); persist();
+    calculate(issue);
+    if (!before || issue.rows.some((r, i) => r !== before[i])) persist();
   }
+  // The number field and the up and down buttons of a row move it
+  // without dragging; order(rows, row) gives the new order of the rows
+  // not marked to delete, which keep their places.
+  function reorder(control, order) {
+    const {issue, row} = rowContext(control);
+    const active = issue.rows.filter(r => !r.deleted);
+    const placed = row.deleted ? active : order(active, row);
+    const before = issue.rows.slice();
+    issue.rows = withDeletedInPlace(issue.rows, placed);
+    arrange(issue, row, before);
+  }
+  root.addEventListener('change', event => {
+    const field = event.target.closest('[data-sequence]');
+    if (field) {
+      reorder(field, (rows, row) => placeSequence(rows, row, field.value));
+    }
+  });
+  root.addEventListener('click', event => {
+    const button = event.target.closest('[data-step]');
+    if (!button) return;
+    const step = Number(button.dataset.step);
+    reorder(button, (rows, row) => stepSequence(rows, row, step));
+    // A button just turned off passes the focus to the other arrow.
+    const other = button.closest('[data-row]')
+      .querySelector(`[data-step="${-step}"]`);
+    (button.disabled ? other : button).focus();
+  });
   root.addEventListener('drop', event => {
     const target = event.target.closest('[data-row]');
     if (!dragged || !target || dragged.closest('tbody') !== target.closest('tbody')) return;
@@ -449,6 +542,10 @@
       event.preventDefault(); const source = event.target.closest('[data-row]');
       const target = event.key === 'ArrowUp' ? source.previousElementSibling : source.nextElementSibling;
       if (target) { move(source, target, event.key === 'ArrowDown'); event.target.focus(); }
+    }
+    // Enter in the number field moves the row, as leaving it does.
+    if (event.key === 'Enter' && event.target.matches('[data-sequence]')) {
+      event.preventDefault(); event.target.blur();
     }
     if (event.key === 'Escape') closeMenus(true);
   });
