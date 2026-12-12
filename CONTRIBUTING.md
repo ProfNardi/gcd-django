@@ -56,6 +56,7 @@ the shared piece instead of adding a second one for one page:
   (`Changeset`, `Revision` and `commit_to_display` in
   `apps/oi/models.py`). What differs between record types goes in the
   methods each revision type overrides, such as `_pre_save_object`.
+  New add views call `add_generic` in `apps/oi/views.py`.
 - A deleted record keeps its row with `deleted` set
   (`apps/gcd/models/gcddata.py`); queries of records filter on
   `deleted=False`.
