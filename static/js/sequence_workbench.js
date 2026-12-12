@@ -11,9 +11,13 @@ function pageCount(row) {
    counts, null where unknown ('? pages' on the first such row, no range
    after it); wrap: the first row is a cover of two or more pages
    (wraparound or gatefold), shown from page 1 to last, the last page of
-   the issue, and taking one page before the next sequence. */
+   the issue, and taking one page before the next sequence. Each other row
+   starts on the page where the total before it ends, so fractional
+   sequences share a page: "2" for one page, "5–98" for a span. */
 function pageRanges(pages, wrap, last) {
-  let physical = 1, unknown = false;
+  // done: thousandths of a page taken by the rows before, as the totals
+  // of calculate() count them.
+  let done = 0, unknown = false;
   return pages.map((count, index) => {
     if (count === null || unknown) {
       const range = unknown ? '—' : '? pages';
@@ -21,12 +25,13 @@ function pageRanges(pages, wrap, last) {
       return range;
     }
     if (wrap && index === 0) {
-      physical += 1;
+      done += 1000;
       return `[1, ${last}] · ${count > 2 ? 'gatefold' : 'wraparound'}`;
     }
-    const range = `[${physical}..${physical + Math.ceil(count) - 1}]`;
-    physical += Math.ceil(count);
-    return range;
+    const start = Math.floor(done / 1000) + 1;
+    done += Math.round(count * 1000);
+    const end = Math.max(start, Math.ceil(done / 1000));
+    return start === end ? `${start}` : `${start}–${end}`;
   });
 }
 
