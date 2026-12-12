@@ -509,3 +509,92 @@ def test_all_rows_deleted_stay_as_they_are():
     rows = _issue_rows([1, 2, 3], deleted={1, 2, 3})
 
     assert _call('withDeletedInPlace', rows, []) == [1, 2, 3]
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+@pytest.mark.parametrize('index, typed, order', [
+    # 5.5 on six rows numbered 0 to 5: after sequence 5
+    (0, '5.5', [101, 102, 103, 104, 105, 100]),
+    (2, '5,5', [100, 101, 103, 104, 105, 102]),
+    # a decimal far past the last number goes last as well
+    (3, '99.5', [100, 101, 102, 104, 105, 103]),
+])
+def test_decimal_past_the_last_number_goes_last(index, typed, order):
+    """A decimal larger than every number places the row last.
+
+    Keeps the classic page's rule for decimals at the end of the list:
+    wiki Sequence_Number, "a sequence number of 0.5 will insert the next
+    sequence in between existing Sequence 0 and Sequence 1", so 5.5
+    comes after sequence 5; user's prompt, point 1, "Devono valere i
+    decimali ... come nella pagina classica".
+    """
+    assert _run('placeSequence', index, typed) == _numbered(order)
+
+
+def _sequence_field(cell):
+    """The field of the first cell that shows the sequence number."""
+    fields = cell.find_all(
+        lambda e: e.tag == 'input' and e.attrs.get('aria-label')
+        == 'Sequence number')
+    assert len(fields) == 1, 'no field named Sequence number'
+    return fields[0]
+
+
+@pytest.mark.skipif(NODE is None, reason='the script runs in Node.js')
+def test_up_button_moves_up_and_down_button_moves_down(workbench):
+    """The step of each rendered arrow moves the row its way.
+
+    Keeps the up button (U+25B2) moving a row up by one place and the
+    down button (U+25BC) moving it down: the step each renders is given
+    to the real stepSequence. User's prompt, point 2, "due pulsanti
+    su/giu'"; the maintainer on #782: "would think integer increases
+    are more useful".
+    """
+    changeset, issue, story, user = workbench
+    tree, cell = _first_cell(_page(changeset, user), story)
+    steps = {}
+    for arrow in ['\u25b2', '\u25bc']:
+        found = cell.find_all(
+            lambda e: e.tag == 'button' and arrow in e.text())
+        assert len(found) == 1
+        steps[arrow] = int(found[0].attrs['data-step'])
+
+    assert _run('stepSequence', 2, steps['\u25b2']) == \
+        _numbered([100, 102, 101, 103, 104, 105])
+    assert _run('stepSequence', 2, steps['\u25bc']) == \
+        _numbered([100, 101, 103, 102, 104, 105])
+
+
+def test_number_field_is_the_one_the_script_reads(workbench):
+    """The number field carries data-sequence, and nothing else does.
+
+    Keeps the field that the script reads and writes back: the change
+    handler and calculate() of sequence_workbench.js find the number of
+    a row by data-sequence, and calculate() stops on a row without it.
+    User's prompt, point 1: "Al posto dello <span data-sequence> metti
+    un piccolo campo numerico."
+    """
+    changeset, issue, story, user = workbench
+    tree, cell = _first_cell(_page(changeset, user), story)
+    field = _sequence_field(cell)
+
+    assert 'data-sequence' in field.attrs
+    assert field.attrs.get('value') == str(story.sequence_number)
+    assert cell.find_all(lambda e: 'data-sequence' in e.attrs) == [field]
+
+
+def test_number_field_opens_the_decimal_keypad(workbench):
+    """On touch screens the number field opens the decimal keypad.
+
+    Keeps the approved keypad: architect's decision, point 1(b), "con
+    tastiera numerica; niente freccette su/giu' del browser" (a text
+    field), and decimals as on the classic page (prompt, point 1), so
+    the keypad has the decimal point; the review decision keeps
+    inputmode decimal ("it changes the approved 'tastiera numerica'").
+    """
+    changeset, issue, story, user = workbench
+    tree, cell = _first_cell(_page(changeset, user), story)
+    field = _sequence_field(cell)
+
+    assert field.attrs.get('type') == 'text'
+    assert field.attrs.get('inputmode') == 'decimal'
