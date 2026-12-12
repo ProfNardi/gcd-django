@@ -46,6 +46,51 @@ The native and Dev Container guides give the command for their setup. On
 every pull request against `beta`, a GitHub workflow runs a set of these
 tests.
 
+## Before you change a page
+
+Most pages and edits run through a few shared pieces. Change or extend
+the shared piece instead of adding a second one for one page:
+
+- Data changes go through the editing queue of `apps/oi`: a changeset
+  holds revisions, and its approval writes them to the records
+  (`Changeset`, `Revision` and `commit_to_display` in
+  `apps/oi/models.py`). What differs between record types goes in the
+  methods each revision type overrides, such as `_pre_save_object`.
+- A deleted record keeps its row with `deleted` set
+  (`apps/gcd/models/gcddata.py`); queries of records filter on
+  `deleted=False`.
+- Lists are django-tables2 tables shown by `generic_sortable_list` in
+  `apps/gcd/views/details.py`. The table classes sit next to their
+  models, such as `CoverSeriesTable` in `apps/gcd/models/cover.py`.
+- Pages extend `templates/gcd/tw_base.html` and reuse the parts in
+  `templates/gcd/bits/` and the template tags of each app.
+- Styles come from Tailwind: `static/css/output.css` is generated and
+  committed, and this repository has no CSS build step, so use classes
+  that are already in it.
+- Text in templates is marked for translation with `{% trans %}`;
+  search uses haystack (`apps/gcd/search_indexes.py`); forms pick
+  records through `apps/select`.
+
+Each page makes few database queries, and always the same number,
+whatever the number of issues, stories or sequences it shows.
+
+Python code follows "Standards and Best Practices" on the wiki page
+[Web Site Project Page](https://docs.comics.org/wiki/Web_Site_Project_Page):
+PEP 8, so lines of at most 79 characters, and PEP 257 docstrings.
+
+The rules for the data are on the wiki, starting from
+[Formatting Documentation][formatting]; issue numbers follow
+[Issue Numbers](https://docs.comics.org/wiki/Issue_Numbers) and
+[Display Volume with Issue Number][volume].
+
+Before the pull request, check:
+
+1. which shared piece already does this;
+2. which other pages use the same template, table, tag or URL;
+3. which wiki page covers the fields it shows or edits;
+4. how many queries the page makes, and whether the number grows with
+   the rows.
+
 ## Pull requests
 
 - Fill in the [pull request template](.github/PULL_REQUEST_TEMPLATE.md):
@@ -69,3 +114,5 @@ The [Technical section on docs.comics.org][technical] and the
 how the project works.
 
 [technical]: https://docs.comics.org/wiki/Main_Page#Technical_Details
+[formatting]: https://docs.comics.org/wiki/Formatting_Documentation
+[volume]: https://docs.comics.org/wiki/Display_Volume_with_Issue_Number
