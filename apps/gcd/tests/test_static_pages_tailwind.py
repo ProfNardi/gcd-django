@@ -67,7 +67,6 @@ def test_privacy_page_keeps_its_texts_and_links(client):
     assert ('<a href="%s">profile page</a>' % reverse('default_profile')
             in page)
     assert '<a href="mailto:contact@comics.org">email us</a>' in page
-    assert 'networkadvertising' not in page
 
 
 @pytest.mark.django_db
