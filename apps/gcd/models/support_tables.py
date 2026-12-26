@@ -13,6 +13,53 @@ def render_publisher(value, addon=''):
     return mark_safe(display_publisher) + absolute_url(value) + mark_safe(addon)
 
 
+class SortedRows:
+    """
+    The rows of a table in the order of a sort, read when they are shown.
+
+    A page reads the ids of its rows first and then only these rows, so
+    the database does not sort every row in its whole width. A subclass
+    adds the counts of the rows it reads, so a list is found, counted and
+    sorted without them.
+    """
+
+    def __init__(self, query_set, ids=None):
+        """
+        Keep the sorted rows, or the rows and the list of their ids.
+
+        The id ends the sort, so equal rows do not change their page.
+        """
+        self.query_set = query_set.order_by(*query_set.query.order_by, 'id')
+        self.ids = ids
+
+    def order_by(self, *fields):
+        """Return the rows in a new order, for the next sort."""
+        return self.query_set.order_by(*fields)
+
+    def annotate(self, **values):
+        """Return the rows with these values, for the next sort."""
+        return self.query_set.annotate(**values)
+
+    def sorted_ids(self, rows):
+        """Return the ids of a slice of the rows."""
+        if self.ids is None:
+            return list(self.query_set.values_list('pk', flat=True)[rows])
+        return self.ids[rows]
+
+    def read_rows(self, ids):
+        """Return the rows with these ids, in their order."""
+        found = self.query_set.in_bulk(ids)
+        return [found[pk] for pk in ids if pk in found]
+
+    def __getitem__(self, rows):
+        """Return a slice of the rows."""
+        return self.read_rows(self.sorted_ids(rows))
+
+    def __iter__(self):
+        """Go through all the rows."""
+        return iter(self[:])
+
+
 class DailyChangesTable(tables.Table):
     change_history = tables.Column(accessor='id', orderable=False,
                                    verbose_name='Change History')
