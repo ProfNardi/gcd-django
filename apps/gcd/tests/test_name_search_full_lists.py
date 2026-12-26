@@ -306,6 +306,48 @@ def test_creators_by_issues(client, credits_of_all_kinds, sort, names):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(('sort', 'names'), (
+    ('creator', ['A Creator', 'B Creator', 'C Creator', 'D Creator']),
+    ('-creator', ['D Creator', 'C Creator', 'B Creator', 'A Creator']),
+    ('date_of_birth',
+     ['C Creator', 'B Creator', 'D Creator', 'A Creator']),
+    ('-date_of_birth',
+     ['A Creator', 'B Creator', 'D Creator', 'C Creator'])))
+def test_creators_by_name_and_date_of_birth(client, sort, names):
+    """Both ways of each sort; equal dates of birth stand by name."""
+    for name, year in (('D Creator', '1902'), ('C Creator', '1901'),
+                       ('B Creator', '1902'), ('A Creator', '1903')):
+        _creator(name, year)
+
+    # the year of birth stands after the name: A Creator (b. 1903)
+    assert [row[0].split(' (')[0]
+            for row in _creators(client, sort=sort)] == names
+
+
+def test_a_creator_without_credits_has_no_issues(client,
+                                                 credits_of_all_kinds):
+    """The number of issues of a creator without credits is 0."""
+    issues = {name: number for name, _, number in _creators(client)}
+
+    assert issues['No Credit'] == '0'
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('sort', ('name', 'issue_count'))
+def test_two_sequences_of_an_issue_are_one_issue(client, sort):
+    """A character in two sequences of an issue appears in one issue."""
+    character = _character('A Character', issues=1)
+    first = StoryCharacter.objects.get(character__character=character)
+    second = Story.objects.create(issue=first.story.issue,
+                                  sequence_number=1, type=first.story.type)
+    StoryCharacter.objects.create(character=first.character, story=second)
+
+    row, = _cells(client, CHARACTERS, sort=sort)
+
+    assert row[-2] == '1'
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(('sort', 'others'), (
     ('name', 'A Character'), ('-name', 'Z Character'),
     ('year_first_published', 'A Character'),
@@ -405,6 +447,13 @@ def test_the_names_whose_credits_count(client, two_names, engine):
 def test_the_official_name_counts_every_name(client, two_names, engine):
     """Found by its official name, a creator shows all of its credits."""
     assert _creators(client, CREATORS + 'some editor/')[0] == (
+        'Some Editor', '1940-01-00', '3')
+
+
+def test_a_part_of_the_official_name_counts_every_name(client, two_names,
+                                                       engine):
+    """The text need not be the whole official name."""
+    assert _creators(client, CREATORS + 'some edit/')[0] == (
         'Some Editor', '1940-01-00', '3')
 
 
